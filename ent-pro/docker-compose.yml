@@ -1,0 +1,175 @@
+services:
+  cassandra:
+    image: cassandra:4.1
+    
+    ports: ["9042:9042"]
+    environment:
+      CASSANDRA_CLUSTER_NAME: ent-cluster
+      CASSANDRA_DC: dc1
+      HEAP_NEWSIZE: 128M
+      MAX_HEAP_SIZE: 512M
+    volumes: [cassandra_data:/var/lib/cassandra]
+    networks: [ent-pro-net]
+    healthcheck:
+      test: ["CMD","cqlsh","-e","describe keyspaces"]
+      interval: 30s
+      timeout: 10s
+      retries: 15
+      start_period: 90s
+
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minio_admin
+      MINIO_ROOT_PASSWORD: minio_secret_2024
+    ports: ["9000:9000","9001:9001"]
+    volumes: [minio_data:/data]
+    networks: [ent-pro-net]
+    healthcheck:
+      test: ["CMD","curl","-f","http://localhost:9000/minio/health/live"]
+      interval: 15s
+      retries: 5
+
+  users:
+    container_name: pro-users
+    build: ./services/users
+    environment:
+      CASSANDRA_HOSTS: cassandra
+      JWT_SECRET: super_secret_jwt_key_2024
+      EMAIL_DOMAIN: est.ac.ma
+    depends_on:
+      cassandra: {condition: service_healthy}
+    networks: [ent-pro-net]
+
+  courses:
+    container_name: pro-courses
+    build: ./services/courses
+    environment:
+      CASSANDRA_HOSTS: cassandra
+      JWT_SECRET: super_secret_jwt_key_2024
+      MINIO_ENDPOINT: minio:9000
+      RABBITMQ_URL: amqp://ent_user:ent_pass_2024@rabbitmq:5672/
+      MINIO_ROOT_USER: minio_admin
+      MINIO_ROOT_PASSWORD: minio_secret_2024
+    depends_on:
+      cassandra: {condition: service_healthy}
+      minio:     {condition: service_healthy}
+    networks: [ent-pro-net]
+
+  exams:
+    container_name: pro-exams
+    build: ./services/exams
+    environment:
+      CASSANDRA_HOSTS: cassandra
+      JWT_SECRET: super_secret_jwt_key_2024
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ROOT_USER: minio_admin
+      MINIO_ROOT_PASSWORD: minio_secret_2024
+    depends_on:
+      cassandra: {condition: service_healthy}
+      minio:     {condition: service_healthy}
+    networks: [ent-pro-net]
+
+  messaging:
+    container_name: pro-messaging
+    build: ./services/messaging
+    environment:
+      CASSANDRA_HOSTS: cassandra
+      JWT_SECRET: super_secret_jwt_key_2024
+      USERS_URL: http://users:8000
+      RABBITMQ_URL: amqp://ent_user:ent_pass_2024@rabbitmq:5672/
+      KEYCLOAK_URL: http://pro-keycloak:8080
+      KEYCLOAK_REALM: est
+    depends_on:
+      cassandra: {condition: service_healthy}
+    networks: [ent-pro-net]
+
+  forum:
+    container_name: pro-forum
+    build: ./services/forum
+    environment:
+      CASSANDRA_HOSTS: cassandra
+      JWT_SECRET: super_secret_jwt_key_2024
+    depends_on:
+      cassandra: {condition: service_healthy}
+    networks: [ent-pro-net]
+
+  calendar:
+    container_name: pro-calendar
+    build: ./services/calendar
+    environment:
+      CASSANDRA_HOSTS: cassandra
+      JWT_SECRET: super_secret_jwt_key_2024
+    depends_on:
+      cassandra: {condition: service_healthy}
+    networks: [ent-pro-net]
+
+  gateway:
+    container_name: pro-gateway
+    build: ./gateway
+    ports: ["8088:80"]
+    depends_on: [users, courses, exams, messaging, forum, calendar]
+    networks: [ent-pro-net]
+
+  frontend:
+    container_name: pro-frontend
+    build: ./frontend
+    ports: ["3000:3000"]
+    environment:
+      VITE_API_URL: http://localhost:8088
+    networks: [ent-pro-net]
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: pro-rabbitmq
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: ent_user
+      RABBITMQ_DEFAULT_PASS: ent_pass_2024
+    networks: [ent-pro-net]
+    healthcheck:
+      test: ["CMD","rabbitmq-diagnostics","ping"]
+      interval: 20s
+      timeout: 10s
+      retries: 10
+      start_period: 40s
+
+  notifications:
+    build: ./services/notifications
+    container_name: pro-notifications
+    environment:
+      CASSANDRA_HOSTS: cassandra
+      JWT_SECRET: super_secret_jwt_key_2024
+      KEYCLOAK_URL: http://pro-keycloak:8080
+      KEYCLOAK_REALM: est
+      RABBITMQ_URL: amqp://ent_user:ent_pass_2024@rabbitmq:5672/
+    depends_on:
+      cassandra: {condition: service_healthy}
+      rabbitmq:  {condition: service_healthy}
+    networks: [ent-pro-net]
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:23.0
+    container_name: pro-keycloak
+    command: start-dev --import-realm
+    environment:
+      KEYCLOAK_ADMIN: admin
+      KEYCLOAK_ADMIN_PASSWORD: admin_2024
+      KC_HTTP_PORT: 8080
+    volumes:
+      - ./keycloak/est-realm.json:/opt/keycloak/data/import/est-realm.json
+    ports:
+      - "8081:8080"
+    networks: [ent-pro-net]
+
+networks:
+  ent-pro-net:
+    driver: bridge
+
+volumes:
+  cassandra_data:
+  minio_data:
+
